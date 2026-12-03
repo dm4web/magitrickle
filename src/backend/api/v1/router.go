@@ -61,8 +61,12 @@ func NewRouter(a app.Main) chi.Router {
 	})
 	r.Route("/system", func(r chi.Router) {
 		r.Get("/update/check", h.CheckUpdate)
+		r.Get("/update/status", h.UpdateInstallStatus)
+		r.Post("/update/install", h.InstallUpdate)
 		r.Get("/interfaces", h.ListInterfaces)
 		r.Get("/routing-status", h.RoutingStatus)
+		r.Get("/health-check", h.GetHealthCheck)
+		r.Put("/health-check", h.PutHealthCheck)
 		r.Route("/config", func(r chi.Router) {
 			r.Post("/save", h.SaveConfig)
 		})

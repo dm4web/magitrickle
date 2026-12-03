@@ -111,6 +111,35 @@ test.describe("Header Settings", () => {
     await expect(page.locator(".app-brand .brand-update")).toHaveCount(0);
   });
 
+  test("installs an update from the version dialog and reconnects", async ({ page }) => {
+    let started = false;
+    let polls = 0;
+    await page.route("**/system/update/check", (route) =>
+      route.fulfill({ json: { currentVersion: "7", latestVersion: "8", available: true, installSupported: true } }),
+    );
+    await page.route("**/system/update/install", (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({ version: "8" });
+      expect(route.request().headers()["x-magitrickle-update"]).toBe("1");
+      started = true;
+      return route.fulfill({ status: 202, json: { supported: true, currentVersion: "7", target: "8", state: "running", phase: "install" } });
+    });
+    await page.route("**/system/update/status", (route) => {
+      if (!started) return route.fulfill({ json: { supported: true, currentVersion: "7", state: "idle" } });
+      polls++;
+      if (polls === 1) return route.abort();
+      return route.fulfill({ json: { supported: true, currentVersion: "8", target: "8", state: "succeeded", phase: "restart" } });
+    });
+    await page.reload();
+    await page.locator(".brand-update").click();
+    await page.getByRole("button", { name: "Install update", exact: true }).click();
+    await expect(page.getByText("Reconnecting to server...")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Installing update" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Reload page" })).toBeVisible();
+    await expect(page.locator(".brand-version")).toHaveText("8");
+    await expect(page.getByText("Update installed. Reload the page to use the new interface.")).toBeVisible();
+  });
+
   test("should rotate locale", async ({ page }) => {
     const localeBtn = page.locator(".locale button");
 

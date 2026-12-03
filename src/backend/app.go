@@ -3,10 +3,7 @@ package magitrickle
 import (
 	"errors"
 	"fmt"
-	"math"
-	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,6 +91,38 @@ func New() (*App, error) {
 // Config возвращает конфигурацию
 func (a *App) Config() models.AppConfig {
 	return *a.cfg()
+}
+
+func (a *App) SetHealthCheck(check models.HealthCheckConfig) error {
+	if err := check.Validate(false); err != nil {
+		return err
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	next := *a.cfg()
+	previous := a.cfg()
+	previousActive := a.failoverActive
+	check.FallbackInterfaces = slices.Clone(check.FallbackInterfaces)
+	if check.Interface == "" {
+		return fmt.Errorf("select a primary interface")
+	}
+	next.HealthCheck = check
+	a.config.Store(&next)
+	if previous.HealthCheck.Interface != check.Interface || !slices.Equal(previous.HealthCheck.FallbackInterfaces, check.FallbackInterfaces) {
+		a.failoverActive = make(map[intID.ID]string, len(previousActive))
+		for id, selected := range previousActive {
+			a.failoverActive[id] = selected
+		}
+		for _, group := range a.groups {
+			if group.EffectiveCheckMode() == models.CheckModeGlobal {
+				delete(a.failoverActive, group.ID)
+			}
+		}
+	}
+	return a.commitLocked(func() {
+		a.config.Store(previous)
+		a.failoverActive = previousActive
+	})
 }
 
 // cfg возвращает текущие настройки. Снимок только для чтения.
@@ -256,13 +285,17 @@ func (a *App) setSubscriptionsLocked(subscriptions []*models.Subscription) error
 
 // activeRuleSetsLocked applies runtime interface selections without changing stored groups.
 func (a *App) activeRuleSetsLocked() []rulesets.RuleSet {
-	sets := a.ruleSets.Build(a.subscriptions, a.groups)
+	groups := make([]*models.Group, len(a.groups))
+	for i, group := range a.groups {
+		groups[i] = group.EffectiveGroup(a.cfg().HealthCheck)
+	}
+	sets := a.ruleSets.Build(a.subscriptions, groups)
 	for i := range sets {
 		selected := a.failoverActive[sets[i].ID]
 		if selected == "" {
 			continue
 		}
-		for _, group := range a.groups {
+		for _, group := range groups {
 			if group.ID != sets[i].ID || len(group.FallbackInterfaces) == 0 {
 				continue
 			}
@@ -352,18 +385,12 @@ func validateGroups(groups []*models.Group, subscriptions []*models.Subscription
 			}
 			candidates[name] = true
 		}
-		if group.CheckTarget != "" {
-			host, port, err := net.SplitHostPort(group.CheckTarget)
-			number, portErr := strconv.Atoi(port)
-			if err != nil || net.ParseIP(host) == nil || portErr != nil || number < 1 || number > 65535 {
-				return fmt.Errorf("group %s: check_target must be an IP:port (IPv6 in brackets)", group.ID)
-			}
+		if group.CheckMode != "" && group.CheckMode != models.CheckModeGlobal && group.CheckMode != models.CheckModeCustom {
+			return fmt.Errorf("group %s: invalid check_mode", group.ID)
 		}
-		if group.CheckInterval < 0 || group.CheckInterval > 300 {
-			return fmt.Errorf("group %s: check_interval must be between 1 and 300 seconds", group.ID)
-		}
-		if group.CheckTimeout < 0 || (group.CheckTimeout > 0 && group.CheckTimeout < 0.1) || group.CheckTimeout > 30 || math.IsNaN(group.CheckTimeout) || math.IsInf(group.CheckTimeout, 0) {
-			return fmt.Errorf("group %s: check_timeout must be between 0.1 and 30 seconds", group.ID)
+		check := models.HealthCheckConfig{Target: group.CheckTarget, Interval: group.CheckInterval, Timeout: group.CheckTimeout}
+		if err := check.Validate(true); err != nil {
+			return fmt.Errorf("group %s: %w", group.ID, err)
 		}
 
 		if err := uniqueRuleIDs(group.Rules, func(rule *models.Rule) intID.ID { return rule.ID }); err != nil {

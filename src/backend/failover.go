@@ -27,6 +27,10 @@ type interfaceCheckKey struct {
 	timeout      time.Duration
 }
 
+func effectiveCheckGroup(group *models.Group, global models.HealthCheckConfig) *models.Group {
+	return group.EffectiveGroup(global)
+}
+
 func groupCheckInterval(group *models.Group) time.Duration {
 	if group.CheckInterval > 0 {
 		return time.Duration(group.CheckInterval) * time.Second
@@ -156,6 +160,7 @@ func (a *App) refreshFailover(ctx context.Context) {
 		if !group.Enable {
 			continue
 		}
+		group := effectiveCheckGroup(group, a.cfg().HealthCheck)
 		register(group, group.Interface)
 		for _, iface := range group.FallbackInterfaces {
 			register(group, iface)
@@ -221,6 +226,7 @@ func (a *App) refreshFailover(ctx context.Context) {
 		if !group.Enable {
 			continue
 		}
+		group := effectiveCheckGroup(group, a.cfg().HealthCheck)
 		current[groupCheckKey(group, group.Interface)] = struct{}{}
 		for _, name := range group.FallbackInterfaces {
 			current[groupCheckKey(group, name)] = struct{}{}
@@ -245,6 +251,7 @@ func (a *App) refreshFailover(ctx context.Context) {
 	}
 	changed := false
 	for _, group := range a.groups {
+		group := effectiveCheckGroup(group, a.cfg().HealthCheck)
 		if !group.Enable || len(group.FallbackInterfaces) == 0 {
 			delete(a.failoverActive, group.ID)
 			continue
@@ -274,6 +281,7 @@ func (a *App) refreshFailover(ctx context.Context) {
 		return
 	}
 	for _, group := range a.groups {
+		group := effectiveCheckGroup(group, a.cfg().HealthCheck)
 		before := previous[group.ID]
 		after := a.failoverActive[group.ID]
 		if before == "" {
@@ -291,6 +299,7 @@ func (a *App) RoutingStatuses() []models.GroupRoutingStatus {
 	defer a.stateMu.RUnlock()
 	statuses := make([]models.GroupRoutingStatus, 0, len(a.groups))
 	for _, group := range a.groups {
+		group := effectiveCheckGroup(group, a.cfg().HealthCheck)
 		selected := group.Interface
 		if runtimeSelected := a.failoverActive[group.ID]; runtimeSelected != "" && len(group.FallbackInterfaces) > 0 {
 			if runtimeSelected == "blackhole" || runtimeSelected == group.Interface || slices.Contains(group.FallbackInterfaces, runtimeSelected) {

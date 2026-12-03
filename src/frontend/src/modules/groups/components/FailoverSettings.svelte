@@ -3,7 +3,9 @@
 
   import { interfaces } from "../../../data/interfaces.svelte";
   import { t } from "../../../data/locale.svelte";
-  import type { GroupRoutingStatus, InterfaceCheck } from "../../../data/routing-status.svelte";
+  import { routingStatus, type GroupRoutingStatus, type InterfaceCheck } from "../../../data/routing-status.svelte";
+  import { effectiveHealthCheck, effectivePrimary, effectiveBackups, setGlobalCheck, usesGlobalCheck } from "../../../data/health-check";
+  import Switch from "../../../components/ui/Switch.svelte";
 
   import { Grip } from "../../../components/ui/icons";
   import { routeIndicator } from "../../../data/route-indicator";
@@ -14,21 +16,25 @@
     group: Group;
     status?: GroupRoutingStatus;
     onChanged: () => void;
+    globalEditor?: boolean;
   };
 
-  let { group, status, onChanged }: Props = $props();
-  let backups = $derived(group.fallback_interfaces ?? []);
+  let { group, status, onChanged, globalEditor = false }: Props = $props();
+  let primary = $derived(effectivePrimary(group, routingStatus.healthCheck));
+  let backups = $derived(effectiveBackups(group, routingStatus.healthCheck));
   let routeView = $derived(routeIndicator(status, group.enable));
+  let globalCheck = $derived(!globalEditor && usesGlobalCheck(group));
+  let effectiveCheck = $derived(effectiveHealthCheck(group, routingStatus.healthCheck));
   let allInterfaces = $derived.by(() => {
     const list = [...interfaces.list];
-    for (const id of [group.interface, ...backups]) {
+    for (const id of [primary, ...backups]) {
       if (id && !list.some((item) => item.id === id)) list.push({ id });
     }
     if (!list.some((item) => item.id === "blackhole")) list.push({ id: "blackhole" });
     return list;
   });
   let inactive = $derived(
-    allInterfaces.filter((item) => item.id !== group.interface && !backups.includes(item.id)),
+    allInterfaces.filter((item) => item.id !== primary && !backups.includes(item.id)),
   );
 
   function checkFor(name: string): InterfaceCheck | undefined {
@@ -38,12 +44,13 @@
   function checkLabel(check: InterfaceCheck | undefined): string {
     if (!check?.checked) return t("Testing");
     if (check.interface === "blackhole") return t("Traffic blocked");
+    if (check.healthy && check.method === "link") return t("Link up");
     return t(check.healthy ? "Available" : "Unavailable");
   }
 
   function addBackup(name: string) {
     if (
-      !name ||
+      globalCheck || !name ||
       name === "blackhole" ||
       group.interface === "blackhole" ||
       name === group.interface ||
@@ -55,7 +62,7 @@
   }
 
   function makePrimary(name: string) {
-    if (!name || name === group.interface) return;
+    if (globalCheck || !name || name === group.interface) return;
     const previous = group.interface;
     group.interface = name;
     group.fallback_interfaces =
@@ -69,11 +76,13 @@
   }
 
   function removeBackup(index: number) {
+    if (globalCheck) return;
     group.fallback_interfaces = backups.filter((_, i) => i !== index);
     onChanged();
   }
 
   function moveBackup(index: number, direction: -1 | 1) {
+    if (globalCheck) return;
     const next = [...backups];
     const other = index + direction;
     if (other < 0 || other >= next.length) return;
@@ -83,7 +92,7 @@
   }
 
   function reorderBackup(source: { name: string }, target: { name: string }) {
-    if (source.name === target.name) return;
+    if (globalCheck || source.name === target.name) return;
     const next = [...backups];
     const from = next.indexOf(source.name);
     const to = next.indexOf(target.name);
@@ -109,7 +118,7 @@
 <section class="failover-settings" aria-label={t("Interface failover")}>
   <div class="failover-intro">
     <div>
-      <strong>{t("Interface selection")}</strong>
+      <strong>{t(globalEditor ? "Global routing configuration" : "Interface selection")}</strong>
       <p>{t("The first available interface is selected in priority order.")}</p>
     </div>
     {#if status}
@@ -118,6 +127,7 @@
         <b
           class:route-error={routeView.kind === "error"}
           class:route-good={routeView.kind === "healthy"}
+          class:route-warning={routeView.kind === "unverified"}
         >
           {t(routeView.label)}
         </b>
@@ -125,15 +135,31 @@
     {/if}
   </div>
 
+  {#if !globalEditor}
+    <div class="probe-mode">
+      <label for={"check-global-" + group.id}>{t("Use global settings")}</label>
+      <Switch
+        id={"check-global-" + group.id}
+        checked={globalCheck}
+        disabled={!routingStatus.loaded || (!globalCheck && !routingStatus.healthCheck.interface)}
+        onCheckedChange={(checked: boolean) => {
+          setGlobalCheck(group, checked, routingStatus.healthCheck);
+          onChanged();
+        }}
+      />
+    </div>
+  {/if}
+
   <div class="interface-stack">
     <div class="interface-entry primary">
       <span class="interface-position">1</span>
-      <span class="interface-name">{group.interface || t("Not selected")}</span>
+      <span class="interface-name">{primary || t("Not selected")}</span>
       <span class="interface-role">{t("Primary")}</span>
-      {#if checkFor(group.interface)}
-        {@const check = checkFor(group.interface)}
+      {#if checkFor(primary)}
+        {@const check = checkFor(primary)}
         <span
-          class:online={check?.healthy && check?.checked}
+          class:online={check?.healthy && check?.checked && check?.method === "tcp"}
+          class:unverified={check?.healthy && check?.checked && check?.method === "link"}
           class:offline={check?.checked && !check?.healthy}
           class="interface-health"
           title={check?.detail ?? ""}
@@ -144,7 +170,7 @@
         <span class="interface-health">{t("Testing")}</span>
       {/if}
     </div>
-    {#each group.interface === "blackhole" ? [] : backups as name, index (name)}
+    {#each primary === "blackhole" ? [] : backups as name, index (name)}
       <div
         class="interface-entry backup"
         use:draggable={{
@@ -157,7 +183,7 @@
         use:droppable={{
           data: { name },
           scope: `backup-interface:${group.id}`,
-          canDrop: (source: { name: string }) => source.name !== name,
+          canDrop: (source: { name: string }) => !globalCheck && source.name !== name,
           dropEffect: "move",
           onDrop: (source: { name: string }) => reorderBackup(source, { name }),
         }}
@@ -168,7 +194,8 @@
         {#if checkFor(name)}
           {@const check = checkFor(name)}
           <span
-            class:online={check?.healthy && check?.checked}
+            class:online={check?.healthy && check?.checked && check?.method === "tcp"}
+            class:unverified={check?.healthy && check?.checked && check?.method === "link"}
             class:offline={check?.checked && !check?.healthy}
             class="interface-health"
             title={check?.detail ?? ""}
@@ -178,6 +205,7 @@
         {:else}
           <span class="interface-health">{t("Testing")}</span>
         {/if}
+        {#if !globalCheck}
         <div class="interface-actions">
           <span class="backup-grip" title={t("Drag interface")} aria-label={t("Drag interface")}>
             <Grip size={18} />
@@ -212,6 +240,7 @@
             onclick={() => removeBackup(index)}><X size={16} /></button
           >
         </div>
+        {/if}
       </div>
     {/each}
     {#each inactive as item (item.id)}
@@ -220,6 +249,7 @@
         <span class="interface-name">{item.id}</span>
         <span class="interface-role">{item.id === "blackhole" ? t("Blocked") : t("Inactive")}</span>
         <span class="interface-health"></span>
+        {#if !globalCheck}
         <div class="interface-actions">
           <button
             type="button"
@@ -240,6 +270,7 @@
             </button>
           {/if}
         </div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -252,8 +283,9 @@
         type="text"
         placeholder="1.1.1.1:443"
         spellcheck="false"
-        value={group.check_target ?? ""}
-        oninput={(event) => {
+        value={effectiveCheck.target}
+        disabled={globalCheck}
+        onchange={(event) => {
           group.check_target = event.currentTarget.value.trim();
           onChanged();
         }}
@@ -267,7 +299,8 @@
         min="1"
         max="300"
         step="1"
-        value={group.check_interval || 5}
+        value={effectiveCheck.interval}
+        disabled={globalCheck}
         oninput={(event) => {
           const input = event.currentTarget;
           if (!input.value || !input.validity.valid) return;
@@ -284,7 +317,8 @@
         min="0.1"
         max="30"
         step="0.1"
-        value={group.check_timeout || 1.5}
+        value={effectiveCheck.timeout}
+        disabled={globalCheck}
         oninput={(event) => {
           const input = event.currentTarget;
           if (!input.value || !input.validity.valid) return;
@@ -414,6 +448,10 @@
     color: var(--green) !important;
   }
 
+  .route-warning {
+    color: var(--orange) !important;
+  }
+
   .interface-role {
     grid-column: 3;
     color: var(--text-2);
@@ -430,6 +468,10 @@
 
   .interface-health.online {
     color: var(--green);
+  }
+
+  .interface-health.unverified {
+    color: var(--orange);
   }
 
   .interface-health.offline {
@@ -501,6 +543,19 @@
 
   .interface-actions button.remove {
     color: var(--red);
+  }
+
+  .probe-mode {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .probe-setting input:disabled {
+    opacity: 0.65;
+    cursor: default;
   }
 
   .probe-setting {

@@ -5,9 +5,12 @@
   import SelectionFrame from "../../components/bulk/SelectionFrame.svelte";
   import PageControls from "../../components/layout/PageControls.svelte";
   import Placeholder from "../../components/ui/Placeholder.svelte";
+  import Button from "../../components/ui/Button.svelte";
   import { autosave } from "../../data/autosave.svelte";
   import { t } from "../../data/locale.svelte";
-  import { fetchRoutingStatus, routingStatus } from "../../data/routing-status.svelte";
+  import { fetchRoutingStatus, routingStatus, loadHealthCheck, saveHealthCheck } from "../../data/routing-status.svelte";
+  import { effectivePrimary, effectiveBackups, setGlobalCheck } from "../../data/health-check";
+  import FailoverSettings from "./components/FailoverSettings.svelte";
   import GroupPanel from "./components/GroupPanel.svelte";
   import Search from "./components/Search.svelte";
   import ImportConfigDialog from "./dialogs/ImportConfigDialog.svelte";
@@ -35,6 +38,50 @@
 
   let selectedIds = $state<string[]>([]);
   let statsExpanded = $state(false);
+  let profileExpanded = $state(false);
+  let profileDraft = $state<Group | null>(null);
+  let profileSaving = $state(false);
+  let profileLoadFailed = $state(false);
+  let profileDirty = $state(false);
+
+  async function toggleProfile() {
+    if (profileSaving) return;
+    profileExpanded = !profileExpanded;
+    if (!profileExpanded || profileDirty) return;
+    profileLoadFailed = false;
+    profileDraft = null;
+    try {
+      const config = await loadHealthCheck();
+      profileDraft = {
+        id: "global-routing", name: "", interface: config.interface,
+        fallback_interfaces: [...(config.fallback_interfaces ?? [])],
+        check_mode: "custom", check_target: config.target,
+        check_interval: config.interval, check_timeout: config.timeout,
+        color: "#ffffff", enable: true, rules: [],
+      };
+    } catch {
+      profileLoadFailed = true;
+    }
+  }
+
+  async function saveProfile() {
+    if (!profileDraft || !profileDraft.interface || profileSaving) return;
+    profileSaving = true;
+    try {
+      await saveHealthCheck({
+        interface: profileDraft.interface,
+        fallback_interfaces: [...(profileDraft.fallback_interfaces ?? [])],
+        target: profileDraft.check_target ?? "",
+        interval: profileDraft.check_interval ?? 5,
+        timeout: profileDraft.check_timeout ?? 1.5,
+      });
+      profileDirty = false;
+      toast.success(t("Saved"));
+      await fetchRoutingStatus();
+    } catch {} finally {
+      profileSaving = false;
+    }
+  }
   let selectedItems = $derived(store.data.filter((item) => selectedIds.includes(item.id)));
   function toggleSelection(id: string) {
     selectedIds = selectedIds.includes(id)
@@ -43,6 +90,14 @@
   }
   function applyToSelected(update: { interface: string } | { enable: boolean }) {
     for (const item of selectedItems) {
+      if ("interface" in update) {
+        if (update.interface === "__global__") {
+          setGlobalCheck(item, true, routingStatus.healthCheck);
+          continue;
+        }
+        setGlobalCheck(item, false, routingStatus.healthCheck);
+        item.fallback_interfaces = (item.fallback_interfaces ?? []).filter((name) => name !== update.interface);
+      }
       Object.assign(item, update);
       if ("interface" in update && update.interface === "blackhole") {
         item.fallback_interfaces = [];
@@ -203,7 +258,7 @@
   });
 
   let monitoredGroups = $derived(
-    store.data.filter((group) => (group.fallback_interfaces?.length ?? 0) > 0).length,
+    store.data.filter((group) => effectiveBackups(group, routingStatus.healthCheck).length > 0).length,
   );
   let switchedGroups = $derived(
     routingStatus.groups.filter(
@@ -268,6 +323,8 @@
     statsLabel={t("Statistics")}
     {statsExpanded}
     onStatsToggle={() => (statsExpanded = !statsExpanded)}
+    {profileExpanded}
+    onProfileToggle={toggleProfile}
   >
     {#snippet search()}
       <Search />
@@ -300,6 +357,21 @@
       <strong>{routingStatus.loaded ? blockedGroups : "—"}</strong>
       <small>{t("Using blackhole")}</small>
     </div>
+  </div>
+
+  <div id="global-routing-profile" hidden={!profileExpanded}>
+    {#if profileDraft}
+      <fieldset class="global-profile-editor" disabled={profileSaving}>
+        <FailoverSettings group={profileDraft} globalEditor onChanged={() => (profileDirty = true)} />
+        <div class="global-profile-actions">
+          <Button onclick={saveProfile} inactive={!profileDirty || !profileDraft.interface || profileSaving}>{t("Save Changes")}</Button>
+        </div>
+      </fieldset>
+    {:else if profileLoadFailed}
+      <Placeholder variant="error" minHeight="auto">{t("Request failed")}</Placeholder>
+    {:else}
+      <Placeholder variant="loading" minHeight="auto">{t("Checking")}</Placeholder>
+    {/if}
   </div>
 
   {#if store.fetchError}
@@ -395,8 +467,11 @@
   <BulkActions
     count={selectedItems.length}
     totalCount={store.data.length}
-    currentInterface={selectedItems.every((item) => item.interface === selectedItems[0]?.interface)
-      ? selectedItems[0]?.interface
+    globalProfileAvailable={!!routingStatus.healthCheck.interface}
+    currentInterface={selectedItems.every((item) => item.check_mode === "global")
+      ? "__global__"
+      : selectedItems.every((item) => effectivePrimary(item, routingStatus.healthCheck) === effectivePrimary(selectedItems[0], routingStatus.healthCheck))
+      ? effectivePrimary(selectedItems[0], routingStatus.healthCheck)
       : undefined}
     onclear={() => (selectedIds = [])}
     onapply={(value) => applyToSelected({ interface: value })}
@@ -414,6 +489,17 @@
 {/if}
 
 <style>
+  .global-profile-editor {
+    margin: 0.7rem 0 1rem;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .global-profile-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0.65rem;
+  }
   .routing-overview {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));

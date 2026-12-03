@@ -383,7 +383,7 @@ test("explicit blackhole is shown beside group switch with distinct color", asyn
   await expect(group.locator(".interface-entry.backup")).toHaveCount(0);
 });
 
-test("health labels only report availability regardless of check method", async ({ page }) => {
+test("health labels distinguish TCP connectivity from link state", async ({ page }) => {
   await page.route("**/groups?with_rules=true", (route) =>
     route.fulfill({
       json: {
@@ -462,8 +462,9 @@ test("health labels only report availability regardless of check method", async 
     groups.nth(0).locator(".interface-entry.backup").first().locator(".interface-health"),
   ).toHaveText("Доступен");
   await expect(groups.nth(1).locator(".interface-entry.primary .interface-health")).toHaveText(
-    "Доступен",
+    "Интерфейс UP",
   );
+  await expect(groups.nth(1).locator(".route-status")).toHaveClass(/route-blackhole/);
 });
 
 test("missing or unfinished health checks are shown as Testing", async ({ page }) => {
@@ -563,6 +564,53 @@ test("failed failover does not present the requested backup as the active route"
   await group.getByRole("button", { name: "Настроить интерфейсы" }).click();
   const summary = group.locator(".failover-summary");
   await expect(summary).toHaveText("Маршрут: eth0");
+});
+
+test("global profile expands inline and inherited groups can detach", async ({ page }) => {
+  let profile = { interface: "eth1", fallback_interfaces: ["nwg0"], target: "1.1.1.1:443", interval: 5, timeout: 1.5 };
+  await page.route("**/groups?with_rules=true", (route) =>
+    route.fulfill({ json: { groups: [{ ...initialGroup, check_mode: "global" }] } }),
+  );
+  await page.route("**/system/routing-status", (route) =>
+    route.fulfill({ json: { groups: [], health_check: profile } }),
+  );
+  await page.route("**/system/health-check", (route) => route.fulfill({ json: profile }));
+  await page.route("**/system/health-check?save=true", async (route) => {
+    profile = route.request().postDataJSON();
+    await route.fulfill({ json: profile });
+  });
+  let submitted: { groups: Array<typeof initialGroup & { check_mode: string }> } | undefined;
+  await page.route("**/groups?save=true", async (route) => {
+    submitted = route.request().postDataJSON();
+    await route.fulfill({ json: { status: "ok" } });
+  });
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Глобальная конфигурация маршрутизации" });
+  const panel = page.locator("#global-routing-profile");
+  const group = page.locator(".group-wrapper").first();
+  await expect(panel).toBeHidden();
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.locator(".interface-entry.primary .interface-name")).toHaveText("eth1");
+  await panel.locator(".interface-entry.backup").first().getByRole("button", { name: "Сделать основным" }).click();
+  await panel.getByRole("button", { name: "Сохранить изменения" }).click();
+  await expect.poll(() => profile.interface).toBe("nwg0");
+  await trigger.click();
+  await expect(panel).toBeHidden();
+  await group.getByRole("button", { name: "Настроить интерфейсы" }).click();
+  await expect(group.locator(".interface-entry.primary .interface-name")).toHaveText("nwg0");
+  const target = group.getByLabel("Проверка доступности (TCP, необязательно)");
+  await expect(target).toHaveValue("1.1.1.1:443");
+  await expect(target).toBeDisabled();
+  await group.getByRole("switch", { name: "Использовать глобальные настройки" }).click();
+  await expect(target).toBeEnabled();
+  await target.fill("8.8.8.8:443");
+  await page.locator("#save-changes").click();
+  await expect.poll(() => submitted?.groups[0].check_mode).toBe("custom");
+  expect(submitted?.groups[0].interface).toBe("nwg0");
+  expect(submitted?.groups[0].fallback_interfaces).toEqual(["eth1"]);
+  expect(submitted?.groups[0].check_target).toBe("8.8.8.8:443");
 });
 
 test("statistics are hidden by default and the overview toggle does not affect controls", async ({

@@ -59,6 +59,7 @@ func (a *App) loadConfigFile(path string) error {
 	// Decode into a copy and take it over only when the whole file is fine: a type error in the middle of the file
 	// must not leave a reload half applied.
 	next := *a.cfg()
+	next.HealthCheck = models.DefaultHealthCheck()
 	cfg := models.Config{App: &next}
 	err = yaml.Unmarshal(cfgFile, &cfg)
 	if err != nil {
@@ -89,6 +90,7 @@ func (a *App) loadConfigFile(path string) error {
 		subscriptions = *cfg.Subscriptions
 	}
 	groups, subscriptions = repairConfig(groups, subscriptions)
+	models.MigrateRoutingProfile(&next.HealthCheck, groups)
 
 	for _, group := range groups {
 		if match, _ := colorRegExp.MatchString(group.Color); !match {
@@ -109,14 +111,19 @@ func (a *App) loadConfigFile(path string) error {
 	}
 
 	previousGroups, previousSubscriptions := a.groups, a.subscriptions
+	previousConfig := a.cfg()
+	previousActive := a.failoverActive
 	a.groups, a.subscriptions = groups, subscriptions
+	a.config.Store(&next)
+	a.failoverActive = nil
 	err = a.commitLocked(func() {
 		a.groups, a.subscriptions = previousGroups, previousSubscriptions
+		a.config.Store(previousConfig)
+		a.failoverActive = previousActive
 	})
 	if err != nil {
 		return err
 	}
-	a.config.Store(&next)
 	a.configFileVersion = cfg.ConfigVersion
 	return nil
 }
@@ -146,6 +153,9 @@ func validateAppConfig(c *models.AppConfig) error {
 		return fmt.Errorf("%s must not be empty", ipsetKey)
 	case len(ipsetPrefix) > maxIPSetPrefixLen:
 		return fmt.Errorf("%s %q is longer than %d characters, shorten it", ipsetKey, ipsetPrefix, maxIPSetPrefixLen)
+	}
+	if err := c.HealthCheck.Validate(false); err != nil {
+		return fmt.Errorf("app.healthCheck: %w", err)
 	}
 	return nil
 }

@@ -14,6 +14,7 @@
   import SnowField from "../feedback/SnowField.svelte";
   import Toast from "../feedback/Toast.svelte";
   import GenericDialog from "../ui/GenericDialog.svelte";
+  import Button from "../ui/Button.svelte";
   import HeaderSettings from "./HeaderSettings.svelte";
 
   import { version } from "../../data/build";
@@ -24,12 +25,30 @@
     latestVersion?: string;
     available: boolean;
     releaseUrl?: string;
+    installSupported?: boolean;
+  };
+
+  type InstallStatus = {
+    supported: boolean;
+    state: "idle" | "running" | "succeeded" | "failed";
+    target?: string;
+    phase?: string;
+    currentVersion: string;
   };
 
   let updateStatus = $state<UpdateStatus | null>(null);
   let updateDialogOpen = $state(false);
+  let installJob = $state<InstallStatus | null>(null);
+  let startingUpdate = $state(false);
+  let reconnecting = $state(false);
+  let updateError = $state("");
+  let polling = false;
+  let active = false;
+  const installing = $derived(startingUpdate || installJob?.state === "running");
   const displayedVersion = $derived(
-    updateStatus?.currentVersion && /^\d+$/.test(updateStatus.currentVersion)
+    installJob?.currentVersion && /^\d+$/.test(installJob.currentVersion)
+      ? installJob.currentVersion
+      : updateStatus?.currentVersion && /^\d+$/.test(updateStatus.currentVersion)
       ? updateStatus.currentVersion
       : version,
   );
@@ -39,8 +58,59 @@
       : null,
   );
 
+  const updateAvailable = $derived(!!(updateStatus?.available && latestNeoVersion &&
+    /^\d+$/.test(displayedVersion) && BigInt(latestNeoVersion) > BigInt(displayedVersion)));
+  const finishedUpdate = $derived(installJob?.state === "succeeded" &&
+    installJob.target === installJob.currentVersion && !updateAvailable);
+  const installTarget = $derived(installing || finishedUpdate ? installJob?.target ?? latestNeoVersion : latestNeoVersion);
+
+  function updateHeaders(): Record<string, string> {
+    return token.current ? { Authorization: `Bearer ${token.current}` } : {};
+  }
+
+  async function pollInstall() {
+    if (polling || startingUpdate) return;
+    polling = true;
+    try {
+      const response = await fetch("/api/v1/system/update/status", { headers: updateHeaders(), cache: "no-store" });
+      if (!response.ok) throw new Error("status unavailable");
+      const status = (await response.json()) as InstallStatus;
+      if (!active || startingUpdate || !["idle", "running", "succeeded", "failed"].includes(status.state)) return;
+      installJob = status;
+      reconnecting = false;
+    } catch {
+      if (active && installing) reconnecting = true;
+    } finally {
+      polling = false;
+    }
+  }
+
+  async function installUpdate() {
+    if (!latestNeoVersion || installing || !updateAvailable) return;
+    startingUpdate = true;
+    updateError = "";
+    try {
+      const response = await fetch("/api/v1/system/update/install", {
+        method: "POST",
+        headers: { ...updateHeaders(), "Content-Type": "application/json", "X-Magitrickle-Update": "1" },
+        body: JSON.stringify({ version: latestNeoVersion }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        updateError = typeof result.error === "string" ? result.error : t("Update failed");
+        return;
+      }
+      installJob = result as InstallStatus;
+    } catch {
+      updateError = t("Could not confirm update start");
+    } finally {
+      startingUpdate = false;
+      void pollInstall();
+    }
+  }
+
   onMount(() => {
-    let active = true;
+    active = true;
 
     async function checkUpdate() {
       try {
@@ -59,8 +129,13 @@
     }
 
     void checkUpdate();
+    void pollInstall();
+    const timer = window.setInterval(() => {
+      if (installing || updateDialogOpen) void pollInstall();
+    }, 2000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   });
 
@@ -109,7 +184,7 @@
 <ScrollToTop />
 <GenericDialog
   open={updateDialogOpen}
-  title={t("Update available")}
+  title={t(installing ? "Installing update" : finishedUpdate ? "Update installed" : "Update available")}
   maxWidth={410}
   on:close={() => (updateDialogOpen = false)}
 >
@@ -120,9 +195,20 @@
     </div>
     <div class="update-version-row">
       <span>{t("New version")}</span>
-      <strong class="update-new-version">{latestNeoVersion ?? "—"}</strong>
+      <strong class="update-new-version">{installTarget ?? "—"}</strong>
     </div>
-    <p>{t("Updating from WebUI is not available yet. Install the package through Entware.")}</p>
+    {#if installing}
+      <p role="status">{t(reconnecting ? "Reconnecting to server..." : installJob?.phase === "verify" ? "Checking package version..." : installJob?.phase === "install" ? "Installing package..." : installJob?.phase === "restart" ? "Restarting service..." : "Refreshing package index...")}</p>
+    {:else if finishedUpdate}
+      <p role="status">{t("Update installed. Reload the page to use the new interface.")}</p>
+    {:else if installJob?.state === "failed" && installJob.target === latestNeoVersion}
+      <p role="alert">{t("Update failed")} ({installJob.phase ?? "—"}). /opt/var/lib/magitrickle/update.log</p>
+    {:else if updateStatus?.installSupported}
+      <p>{t("The service will restart during installation. Save your changes before updating.")}</p>
+    {:else}
+      <p>{t("Updating from WebUI is not available yet. Install the package through Entware.")}</p>
+    {/if}
+    {#if updateError}<p role="alert">{updateError}</p>{/if}
     {#if latestNeoVersion}
       <a
         class="update-release-link"
@@ -130,6 +216,15 @@
         target="_blank"
         rel="noopener noreferrer"
       >{t("View release")}</a>
+    {/if}
+  </div>
+  <div slot="actions">
+    {#if finishedUpdate}
+      <Button type="button" onclick={() => window.location.reload()}>{t("Reload page")}</Button>
+    {:else if updateStatus?.installSupported || installing}
+      <Button type="button" disabled={installing || !updateAvailable} inactive={installing || !updateAvailable} onclick={installUpdate}>
+        {t(installing ? "Installing update" : "Install update")}
+      </Button>
     {/if}
   </div>
 </GenericDialog>
@@ -148,16 +243,16 @@
             <span class="brand-meta">
               <span
                 class="brand-version"
-                class:has-update={!!(updateStatus?.available && latestNeoVersion)}
+                class:has-update={updateAvailable}
                 title={t("Build") + ": " + displayedVersion}
               >
                 <span>{displayedVersion}</span>
-                {#if updateStatus?.available && latestNeoVersion}
+                {#if updateAvailable || installing || (finishedUpdate && updateDialogOpen)}
                   <button
                     type="button"
                     class="brand-update"
-                    title={`${t("Update available")}: ${updateStatus.latestVersion}`}
-                    aria-label={`${t("Update available")}: ${updateStatus.latestVersion}`}
+                    title={`${t("Update available")}: ${installTarget ?? ""}`}
+                    aria-label={`${t("Update available")}: ${installTarget ?? ""}`}
                     onclick={() => (updateDialogOpen = true)}
                   >
                     <ArrowUp size={12} strokeWidth={2.5} />

@@ -21,10 +21,11 @@ const (
 )
 
 type updateStatus struct {
-	CurrentVersion string `json:"currentVersion"`
-	LatestVersion  string `json:"latestVersion,omitempty"`
-	Available      bool   `json:"available"`
-	ReleaseURL     string `json:"releaseUrl,omitempty"`
+	CurrentVersion   string `json:"currentVersion"`
+	LatestVersion    string `json:"latestVersion,omitempty"`
+	Available        bool   `json:"available"`
+	ReleaseURL       string `json:"releaseUrl,omitempty"`
+	InstallSupported bool   `json:"installSupported"`
 }
 
 type releaseChecker struct {
@@ -46,6 +47,7 @@ func (h *Handler) CheckUpdate(w http.ResponseWriter, r *http.Request) {
 		utils.WriteError(w, http.StatusBadGateway, "failed to check Neo update feed")
 		return
 	}
+	status.InstallSupported = installSupported()
 	utils.WriteJson(w, http.StatusOK, status)
 }
 

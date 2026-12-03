@@ -89,6 +89,21 @@ func TestLegacyConfigurationSurvivesNeoRoundTrip(t *testing.T) {
 	if err := yaml.Unmarshal(updated, &updatedFields); err != nil {
 		t.Fatal(err)
 	}
+	// The migration adds the common profile and an explicit inheritance mode.
+	// Every other previously supported field must be preserved.
+	updatedApp := updatedFields["app"].(map[interface{}]interface{})
+	originalApp := origFields["app"].(map[interface{}]interface{})
+	if a.Config().HealthCheck.Interface != "nwg0" {
+		t.Fatal("global profile did not preserve the primary interface")
+	}
+	updatedApp["healthCheck"] = originalApp["healthCheck"]
+	for _, entry := range updatedFields["groups"].([]interface{}) {
+		group := entry.(map[interface{}]interface{})
+		if group["check_mode"] != models.CheckModeGlobal {
+			t.Fatal("matching group did not inherit the global profile")
+		}
+		delete(group, "check_mode")
+	}
 	if !reflect.DeepEqual(origFields, updatedFields) {
 		t.Fatal("Neo changed supported settings, groups, subscription or rules during round-trip")
 	}

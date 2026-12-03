@@ -44,6 +44,56 @@ func TestGroupProbeTiming(t *testing.T) {
 	}
 }
 
+func TestGlobalProfileAppliesAndRollsBack(t *testing.T) {
+	router := &fakeRouter{broken: map[string]bool{"broken": true}}
+	a := newRunningApp(t, router)
+	profile := models.DefaultHealthCheck()
+	profile.Interface = "tun0"
+	profile.FallbackInterfaces = []string{"tun1"}
+	if err := a.SetHealthCheck(profile); err != nil {
+		t.Fatal(err)
+	}
+	global := &models.Group{ID: intID.ID{1}, Interface: "old", Enable: true, CheckMode: models.CheckModeGlobal}
+	custom := &models.Group{ID: intID.ID{2}, Interface: "custom", Enable: true, CheckMode: models.CheckModeCustom}
+	if err := a.ReplaceGroups([]*models.Group{global, custom}); err != nil {
+		t.Fatal(err)
+	}
+	assertRoute := func(group *models.Group, want string) {
+		t.Helper()
+		if route := router.routes[group.ID.String()]; route == nil || route.Interface != want {
+			t.Fatalf("group %s: route %+v, want %s", group.ID, route, want)
+		}
+	}
+	assertRoute(global, "tun0")
+	assertRoute(custom, "custom")
+	a.stateMu.Lock()
+	a.failoverActive = map[intID.ID]string{global.ID: "tun1"}
+	err := a.commitLocked(nil)
+	a.stateMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.Timeout = 3
+	if err := a.SetHealthCheck(profile); err != nil {
+		t.Fatal(err)
+	}
+	assertRoute(global, "tun1")
+	profile.Interface = "tun2"
+	if err := a.SetHealthCheck(profile); err != nil {
+		t.Fatal(err)
+	}
+	assertRoute(global, "tun2")
+	assertRoute(custom, "custom")
+	profile.Interface = "broken"
+	if err := a.SetHealthCheck(profile); err == nil {
+		t.Fatal("broken profile accepted")
+	}
+	assertRoute(global, "tun2")
+	if a.Config().HealthCheck.Interface != "tun2" {
+		t.Fatal("failed profile edit was not rolled back")
+	}
+}
+
 func statusFor(checks map[interfaceCheckKey]interfaceCheckState, name string, healthy bool) {
 	checks[interfaceCheckKey{name: name}] = interfaceCheckState{status: models.InterfaceCheck{Interface: name, Checked: true, Healthy: healthy}}
 }

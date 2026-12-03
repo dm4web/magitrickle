@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChartColumn } from "lucide-svelte";
+  import { ChartColumn, Route } from "lucide-svelte";
   import type { Snippet } from "svelte";
 
   import { autosave } from "../../data/autosave.svelte";
@@ -30,6 +30,8 @@
     statsLabel?: string;
     statsExpanded?: boolean;
     onStatsToggle?: () => void;
+    profileExpanded?: boolean;
+    onProfileToggle?: () => void;
   };
 
   let {
@@ -53,11 +55,13 @@
     statsLabel,
     statsExpanded = false,
     onStatsToggle,
+    profileExpanded = false,
+    onProfileToggle,
   }: Props = $props();
 
   let importInputRef = $state<HTMLInputElement>();
   let actionsCount = $derived(
-    2 + (onImport ? 1 : 0) + (onExport ? 1 : 0) + (onStatsToggle ? 1 : 0),
+    2 + (onImport ? 1 : 0) + (onExport ? 1 : 0) + (onStatsToggle ? 1 : 0) + (onProfileToggle ? 1 : 0),
   );
   let actionsReserve = $derived(`${actionsCount * 48 + Math.max(0, actionsCount - 1) * 8 + 84}px`);
   let statusText = $derived(
@@ -96,6 +100,19 @@
           class="statistics-trigger"
         >
           <ChartColumn size={22} />
+        </Button>
+      </Tooltip>
+    {/if}
+    {#if onProfileToggle}
+      <Tooltip value={t("Global routing configuration")}>
+        <Button
+          aria-label={t("Global routing configuration")}
+          aria-expanded={profileExpanded}
+          aria-controls="global-routing-profile"
+          onclick={onProfileToggle}
+          class="statistics-trigger"
+        >
+          <Route size={22} />
         </Button>
       </Tooltip>
     {/if}

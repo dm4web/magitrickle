@@ -2,7 +2,7 @@ import type { GroupRoutingStatus } from "./routing-status.svelte";
 
 export type RouteIndicator = {
   label: string;
-  kind: "healthy" | "error" | "pending" | "disabled";
+  kind: "healthy" | "unverified" | "error" | "pending" | "disabled";
 };
 
 /** Present the *applied* route, never the preferred or uncommitted selection. */
@@ -20,6 +20,6 @@ export function routeIndicator(
   const check = status.interfaces.find((item) => item.interface === active);
   if (!check?.checked) return { label: "Checking", kind: "pending" };
   return check.healthy
-    ? { label: active, kind: "healthy" }
+    ? { label: active, kind: check.method === "tcp" ? "healthy" : "unverified" }
     : { label: "Unavailable", kind: "error" };
 }

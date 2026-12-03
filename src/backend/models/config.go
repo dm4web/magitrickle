@@ -13,6 +13,7 @@ type AppConfig struct {
 	HTTPWeb           AppConfigHTTPWeb   `yaml:"httpWeb"`
 	DNSProxy          AppConfigDNSProxy  `yaml:"dnsProxy"`
 	Netfilter         AppConfigNetfilter `yaml:"netfilter"`
+	HealthCheck       HealthCheckConfig  `yaml:"healthCheck"`
 	Link              []string           `yaml:"link"`
 	ShowAllInterfaces bool               `yaml:"showAllInterfaces"`
 	LogLevel          string             `yaml:"logLevel"`

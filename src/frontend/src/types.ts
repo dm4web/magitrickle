@@ -48,6 +48,7 @@ export const GroupSchema = object({
   color: fallback(optional(string()), "#ffffff"),
   interface: string(),
   fallback_interfaces: optional(array(string())),
+  check_mode: optional(string()),
   check_target: optional(string()),
   check_interval: optional(number()),
   check_timeout: optional(number()),

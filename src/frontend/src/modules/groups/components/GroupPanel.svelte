@@ -12,6 +12,7 @@
   import Tooltip from "../../../components/ui/Tooltip.svelte";
   import { t } from "../../../data/locale.svelte";
   import { routingStatus } from "../../../data/routing-status.svelte";
+  import { effectivePrimary, effectiveBackups } from "../../../data/health-check";
   import { GROUPS_STORE_CONTEXT, type GroupsStore } from "../groups.svelte";
   import FailoverSettings from "./FailoverSettings.svelte";
   import GroupDuplicateMenu from "./GroupDuplicateMenu.svelte";
@@ -98,13 +99,13 @@
     Boolean(
       group?.enable &&
       liveRouting?.applied &&
-      liveRouting.active_interface !== group.interface &&
-      (group.fallback_interfaces ?? []).includes(liveRouting.active_interface) &&
-      routeView.kind === "healthy",
+      liveRouting.active_interface !== effectivePrimary(group, routingStatus.healthCheck) &&
+      effectiveBackups(group, routingStatus.healthCheck).includes(liveRouting.active_interface) &&
+      (routeView.kind === "healthy" || routeView.kind === "unverified"),
     ),
   );
   let explicitBlackhole = $derived(
-    group?.interface === "blackhole" &&
+    group && effectivePrimary(group, routingStatus.healthCheck) === "blackhole" &&
       group.enable &&
       liveRouting?.applied &&
       liveRouting.active_interface === "blackhole",
@@ -427,8 +428,10 @@
             class:route-healthy={routeView.kind === "healthy"}
             class:route-degraded={routeView.kind === "error"}
             class:route-neutral={routeView.kind === "pending" || routeView.kind === "disabled"}
-            class:route-blackhole={explicitBlackhole}
-            title={activeBackup
+            class:route-blackhole={explicitBlackhole || routeView.kind === "unverified"}
+            title={routeView.kind === "unverified"
+              ? t("Link up, connectivity unverified")
+              : activeBackup
               ? t("Backup interface active")
               : routeView.kind === "error"
                 ? t(routeView.label)

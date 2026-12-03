@@ -29,6 +29,7 @@ type SubscriptionSyncResult struct {
 
 type Main interface {
 	Config() models.AppConfig
+	SetHealthCheck(models.HealthCheckConfig) error
 
 	// Группы и подписки, которые возвращает Main, после публикации не
 	// изменяются: их можно читать без блокировок, но менять нельзя. Изменения

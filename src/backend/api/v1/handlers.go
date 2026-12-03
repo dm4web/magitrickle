@@ -100,7 +100,30 @@ func (h *Handler) NetfilterDHook(w http.ResponseWriter, r *http.Request) {
 
 // RoutingStatus returns current routing and link-check state for every group.
 func (h *Handler) RoutingStatus(w http.ResponseWriter, r *http.Request) {
-	utils.WriteJson(w, http.StatusOK, map[string]any{"groups": h.app.RoutingStatuses()})
+	utils.WriteJson(w, http.StatusOK, map[string]any{
+		"groups":       h.app.RoutingStatuses(),
+		"health_check": h.app.Config().HealthCheck,
+	})
+}
+
+func (h *Handler) GetHealthCheck(w http.ResponseWriter, r *http.Request) {
+	utils.WriteJson(w, http.StatusOK, h.app.Config().HealthCheck)
+}
+
+func (h *Handler) PutHealthCheck(w http.ResponseWriter, r *http.Request) {
+	check, err := utils.ReadJson[models.HealthCheckConfig](r)
+	if err != nil {
+		utils.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := h.app.SetHealthCheck(check); err != nil {
+		utils.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !h.save(w, r, true) {
+		return
+	}
+	utils.WriteJson(w, http.StatusOK, h.app.Config().HealthCheck)
 }
 
 // ListInterfaces

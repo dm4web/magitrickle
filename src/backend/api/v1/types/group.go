@@ -18,6 +18,7 @@ type GroupReq struct {
 	Color              string    `json:"color" example:"#ffffff"`
 	Interface          string    `json:"interface" example:"nwg0"`
 	FallbackInterfaces []string  `json:"fallback_interfaces,omitempty"`
+	CheckMode          string    `json:"check_mode,omitempty"`
 	CheckTarget        string    `json:"check_target,omitempty"`
 	CheckInterval      int       `json:"check_interval,omitempty"`
 	CheckTimeout       float64   `json:"check_timeout,omitempty"`
@@ -31,6 +32,7 @@ type GroupRes struct {
 	Color              string   `json:"color" example:"#ffffff"`
 	Interface          string   `json:"interface" example:"nwg0"`
 	FallbackInterfaces []string `json:"fallback_interfaces,omitempty"`
+	CheckMode          string   `json:"check_mode"`
 	CheckTarget        string   `json:"check_target,omitempty"`
 	CheckInterval      int      `json:"check_interval,omitempty"`
 	CheckTimeout       float64  `json:"check_timeout,omitempty"`

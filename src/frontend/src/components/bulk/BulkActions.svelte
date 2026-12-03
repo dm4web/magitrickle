@@ -22,6 +22,7 @@
     count,
     totalCount,
     currentInterface,
+    globalProfileAvailable = false,
     currentEnabled,
     onclear,
     onapply,
@@ -33,6 +34,7 @@
     count: number;
     totalCount: number;
     currentInterface?: string;
+    globalProfileAvailable?: boolean;
     currentEnabled?: boolean;
     onclear: () => void;
     onapply: (value: string) => void;
@@ -105,15 +107,15 @@
       triggerClass="bulk-button"
       selected={currentInterface ?? ""}
       disabled={busy || !interfaces.list.length}
-      options={interfaces.list.map((item) => ({
+      options={[...(globalProfileAvailable ? [{ value: "__global__", label: t("Use global settings"), description: undefined }] : []), ...interfaces.list.map((item) => ({
         value: item.id,
         label: item.id,
         description: item.name,
-      }))}
+      }))]}
       onValueChange={onapply}
     >
       {#snippet trigger()}
-        <Network size={18} />{currentInterface || t("Interface")}<SelectOpen size={16} />
+        <Network size={18} />{currentInterface === "__global__" ? t("Use global settings") : currentInterface || t("Interface")}<SelectOpen size={16} />
       {/snippet}
     </Select>
     <Select

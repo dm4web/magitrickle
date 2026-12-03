@@ -267,7 +267,7 @@ func TestRetryRoutingRecoversFailedRuleSets(t *testing.T) {
 
 func TestValidateAppConfigChecksKernelNamePrefixes(t *testing.T) {
 	valid := func() *models.AppConfig {
-		c := &models.AppConfig{}
+		c := &models.AppConfig{HealthCheck: models.DefaultHealthCheck()}
 		c.Netfilter.IPTables.ChainPrefix = "MT_"
 		c.Netfilter.IPSet.TablePrefix = "mt_"
 		return c

@@ -34,6 +34,10 @@ func GroupFromReq(req types.GroupReq, existing *models.Group) (*models.Group, er
 	}
 	group.Interface = req.Interface
 	group.FallbackInterfaces = append([]string(nil), req.FallbackInterfaces...)
+	group.CheckMode = req.CheckMode
+	if group.CheckMode == "" {
+		group.CheckMode = models.CheckModeCustom
+	}
 	group.CheckTarget = strings.TrimSpace(req.CheckTarget)
 	group.CheckInterval = req.CheckInterval
 	group.CheckTimeout = req.CheckTimeout
@@ -106,6 +110,7 @@ func RespFromGroup(group *models.Group, withRules bool) types.GroupRes {
 		Color:              group.Color,
 		Interface:          group.Interface,
 		FallbackInterfaces: append([]string(nil), group.FallbackInterfaces...),
+		CheckMode:          group.EffectiveCheckMode(),
 		CheckTarget:        group.CheckTarget,
 		CheckInterval:      group.CheckInterval,
 		CheckTimeout:       group.CheckTimeout,
