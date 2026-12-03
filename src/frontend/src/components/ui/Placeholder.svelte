@@ -35,7 +35,7 @@
   const ariaLive = $derived(resolvedVariant === "error" ? "assertive" : "polite");
 </script>
 
-<div class="placeholder" style={`min-height: ${minHeight};`} {...rest}>
+<div class="status-placeholder" style={`min-height: ${minHeight};`} {...rest}>
   <div
     class="card"
     data-variant={resolvedVariant}
@@ -78,7 +78,7 @@
 </div>
 
 <style>
-  .placeholder {
+  .status-placeholder {
     width: 100%;
     display: flex;
     align-items: center;

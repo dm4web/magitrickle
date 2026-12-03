@@ -31,6 +31,14 @@ func effectiveCheckGroup(group *models.Group, global models.HealthCheckConfig) *
 	return group.EffectiveGroup(global)
 }
 
+func globalProbeGroup(config models.HealthCheckConfig) *models.Group {
+	return &models.Group{
+		Interface: config.Interface, FallbackInterfaces: config.FallbackInterfaces,
+		CheckTarget: config.Target, CheckInterval: config.Interval, CheckTimeout: config.Timeout,
+		Enable: true,
+	}
+}
+
 func groupCheckInterval(group *models.Group) time.Duration {
 	if group.CheckInterval > 0 {
 		return time.Duration(group.CheckInterval) * time.Second
@@ -156,6 +164,13 @@ func (a *App) refreshFailover(ctx context.Context) {
 			keys[key] = interval
 		}
 	}
+	profile := globalProbeGroup(a.cfg().HealthCheck)
+	if profile.Interface != "" {
+		register(profile, profile.Interface)
+		for _, iface := range profile.FallbackInterfaces {
+			register(profile, iface)
+		}
+	}
 	for _, group := range a.groups {
 		if !group.Enable {
 			continue
@@ -222,6 +237,13 @@ func (a *App) refreshFailover(ctx context.Context) {
 	// Only keep observations that are part of the current configuration.
 	// A group may have changed while probes were in flight.
 	current := make(map[interfaceCheckKey]struct{})
+	profile = globalProbeGroup(a.cfg().HealthCheck)
+	if profile.Interface != "" {
+		current[groupCheckKey(profile, profile.Interface)] = struct{}{}
+		for _, name := range profile.FallbackInterfaces {
+			current[groupCheckKey(profile, name)] = struct{}{}
+		}
+	}
 	for _, group := range a.groups {
 		if !group.Enable {
 			continue
@@ -291,6 +313,24 @@ func (a *App) refreshFailover(ctx context.Context) {
 			log.Info().Str("group", group.Name).Str("previous", before).Str("active", after).Msg("interface failover")
 		}
 	}
+}
+
+func (a *App) GlobalHealthChecks() []models.InterfaceCheck {
+	a.stateMu.RLock()
+	defer a.stateMu.RUnlock()
+	profile := globalProbeGroup(a.cfg().HealthCheck)
+	result := []models.InterfaceCheck{}
+	if profile.Interface == "" {
+		return result
+	}
+	for _, iface := range append([]string{profile.Interface}, profile.FallbackInterfaces...) {
+		if check, ok := a.interfaceChecks[groupCheckKey(profile, iface)]; ok {
+			result = append(result, check.status)
+		} else {
+			result = append(result, models.InterfaceCheck{Interface: iface, Method: "pending", Detail: "waiting for first check"})
+		}
+	}
+	return result
 }
 
 // RoutingStatuses returns observed runtime state; it does not change configuration.

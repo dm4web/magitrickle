@@ -50,6 +50,7 @@ type Main interface {
 	SyncDueSubscriptions(now time.Time) (bool, error)
 	ListInterfaces() ([]models.InterfaceInfo, error)
 	RoutingStatuses() []models.GroupRoutingStatus
+	GlobalHealthChecks() []models.InterfaceCheck
 	LoadConfig() error
 	SaveConfig() error
 	ForceCommitIPTables() error

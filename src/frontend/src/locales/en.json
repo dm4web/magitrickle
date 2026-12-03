@@ -205,6 +205,8 @@
   "System theme": "System",
   "TCP connectivity check (optional)": "TCP connectivity check (optional)",
   "Testing": "Testing",
+  "Not checked": "Not checked",
+  "Save to test": "Save to test",
   "TCP timeout (s)": "TCP timeout (s)",
   "Telegram Chat": "Telegram Chat",
   "test": "test",

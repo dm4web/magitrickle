@@ -205,6 +205,8 @@
   "System theme": "Системная",
   "TCP connectivity check (optional)": "Проверка доступности (TCP, необязательно)",
   "Testing": "Проверка",
+  "Not checked": "Не проверяется",
+  "Save to test": "Сохраните для проверки",
   "TCP timeout (s)": "Таймаут TCP (с)",
   "Telegram Chat": "Чат Telegram",
   "test": "тест",

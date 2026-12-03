@@ -566,13 +566,34 @@ test("failed failover does not present the requested backup as the active route"
   await expect(summary).toHaveText("Маршрут: eth0");
 });
 
+test("loading groups has no full-width placeholder background", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/groups?with_rules=true", async (route) => {
+    await gate;
+    await route.fulfill({ json: { groups: [structuredClone(initialGroup)] } });
+  });
+  try {
+    await page.goto("/");
+    const loading = page.locator(".status-placeholder").filter({ has: page.locator('[data-variant="loading"]') }).filter({ visible: true }).first();
+    await expect(loading).toBeVisible();
+    await expect(loading).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(loading.locator('[data-variant="loading"]')).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  } finally {
+    release();
+  }
+});
+
 test("global profile expands inline and inherited groups can detach", async ({ page }) => {
   let profile = { interface: "eth1", fallback_interfaces: ["nwg0"], target: "1.1.1.1:443", interval: 5, timeout: 1.5 };
   await page.route("**/groups?with_rules=true", (route) =>
     route.fulfill({ json: { groups: [{ ...initialGroup, check_mode: "global" }] } }),
   );
   await page.route("**/system/routing-status", (route) =>
-    route.fulfill({ json: { groups: [], health_check: profile } }),
+    route.fulfill({ json: { groups: [], health_check: profile, global_checks: [
+      { interface: profile.interface, checked: true, healthy: true, method: "tcp", detail: "TCP probe passed" },
+      ...profile.fallback_interfaces.map((name) => ({ interface: name, checked: true, healthy: false, method: "tcp", detail: "TCP probe failed" })),
+    ] } }),
   );
   await page.route("**/system/health-check", (route) => route.fulfill({ json: profile }));
   await page.route("**/system/health-check?save=true", async (route) => {
@@ -593,6 +614,8 @@ test("global profile expands inline and inherited groups can detach", async ({ p
   await expect(panel).toBeVisible();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(panel.locator(".interface-entry.primary .interface-name")).toHaveText("eth1");
+  await expect(panel.locator(".interface-entry.primary .interface-health")).toHaveText("Доступен");
+  await expect(panel.locator(".interface-entry.backup .interface-health")).toHaveText("Недоступен");
   await panel.locator(".interface-entry.backup").first().getByRole("button", { name: "Сделать основным" }).click();
   await panel.getByRole("button", { name: "Сохранить изменения" }).click();
   await expect.poll(() => profile.interface).toBe("nwg0");

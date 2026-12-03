@@ -38,7 +38,26 @@
   );
 
   function checkFor(name: string): InterfaceCheck | undefined {
+    if (globalEditor) {
+      const saved = routingStatus.healthCheck;
+      if (effectiveCheck.target !== saved.target || effectiveCheck.timeout !== saved.timeout) return undefined;
+      return routingStatus.globalChecks.find((item) => item.interface === name);
+    }
     return status?.interfaces.find((item) => item.interface === name);
+  }
+
+  function missingCheckLabel(name: string): string {
+    if (!group.enable || !name) return t("Not checked");
+    if (globalEditor) {
+      const saved = routingStatus.healthCheck;
+      if (effectiveCheck.target !== saved.target || effectiveCheck.timeout !== saved.timeout ||
+        (name !== saved.interface && !(saved.fallback_interfaces ?? []).includes(name))) {
+        return t("Save to test");
+      }
+    } else if (status && !status.enabled) {
+      return t("Not checked");
+    }
+    return t("Testing");
   }
 
   function checkLabel(check: InterfaceCheck | undefined): string {
@@ -167,7 +186,7 @@
           {checkLabel(check)}
         </span>
       {:else}
-        <span class="interface-health">{t("Testing")}</span>
+        <span class="interface-health">{missingCheckLabel(primary)}</span>
       {/if}
     </div>
     {#each primary === "blackhole" ? [] : backups as name, index (name)}
@@ -203,7 +222,7 @@
             {checkLabel(check)}
           </span>
         {:else}
-          <span class="interface-health">{t("Testing")}</span>
+          <span class="interface-health">{missingCheckLabel(name)}</span>
         {/if}
         {#if !globalCheck}
         <div class="interface-actions">

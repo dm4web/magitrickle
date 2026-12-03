@@ -26,6 +26,7 @@ export type GroupRoutingStatus = {
 export const routingStatus = $state({
   groups: [] as GroupRoutingStatus[],
   healthCheck: { ...defaultHealthCheck },
+  globalChecks: [] as InterfaceCheck[],
   loaded: false,
 });
 
@@ -33,10 +34,11 @@ let healthCheckRevision = 0;
 
 export async function fetchRoutingStatus() {
   const revision = healthCheckRevision;
-  const response = await fetcher.get<{ groups: GroupRoutingStatus[]; health_check?: HealthCheck }>("/system/routing-status");
+  const response = await fetcher.get<{ groups: GroupRoutingStatus[]; health_check?: HealthCheck; global_checks?: InterfaceCheck[] }>("/system/routing-status");
   routingStatus.groups = response.groups ?? [];
   if (revision === healthCheckRevision && response.health_check) {
     routingStatus.healthCheck = response.health_check;
+    routingStatus.globalChecks = response.global_checks ?? [];
   }
   routingStatus.loaded = true;
 }
@@ -51,5 +53,6 @@ export async function saveHealthCheck(config: HealthCheck) {
   const saved = await fetcher.put<HealthCheck>("/system/health-check?save=true", config);
   healthCheckRevision++;
   routingStatus.healthCheck = saved;
+  routingStatus.globalChecks = [];
   return saved;
 }

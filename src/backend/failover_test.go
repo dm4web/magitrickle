@@ -1,6 +1,7 @@
 package magitrickle
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -41,6 +42,30 @@ func TestGroupProbeTiming(t *testing.T) {
 	}
 	if !probeIsDue(last, false, 8*time.Second, now) {
 		t.Fatal("initial probe must run immediately")
+	}
+}
+
+func TestGlobalProfileChecksWithoutGroups(t *testing.T) {
+	a := newRunningApp(t, &fakeRouter{})
+	profile := models.DefaultHealthCheck()
+	profile.Interface = "missing-test0"
+	profile.FallbackInterfaces = []string{"missing-test1"}
+	if err := a.SetHealthCheck(profile); err != nil {
+		t.Fatal(err)
+	}
+	before := a.GlobalHealthChecks()
+	if len(before) != 2 || before[0].Checked {
+		t.Fatalf("unexpected initial status: %+v", before)
+	}
+	a.refreshFailover(context.Background())
+	after := a.GlobalHealthChecks()
+	if len(after) != 2 {
+		t.Fatalf("unexpected checks: %+v", after)
+	}
+	for _, check := range after {
+		if !check.Checked || check.Healthy {
+			t.Fatalf("missing interface must report failed check: %+v", check)
+		}
 	}
 }
 
