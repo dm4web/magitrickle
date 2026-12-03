@@ -11,6 +11,15 @@ import (
 	"testing"
 )
 
+func TestInstallCommandUsesEntwareShell(t *testing.T) {
+	cmd := installCommand("9", "/tmp/update.json")
+	if cmd.Path != "/opt/bin/sh" || len(cmd.Args) != 6 ||
+		cmd.Args[1] != "-c" || cmd.Args[3] != "magitrickle-update" ||
+		cmd.Args[4] != "9" || cmd.Args[5] != "/tmp/update.json" {
+		t.Fatalf("unexpected installer command: %v", cmd.Args)
+	}
+}
+
 func TestInstallWorker(t *testing.T) {
 	for _, tc := range []struct {
 		name, candidate, installed, wantState, wantPhase string

@@ -5,6 +5,7 @@ package v1
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 )
 
 const opkgPath = "/opt/bin/opkg"
+const installShell = "/opt/bin/sh"
 
 const installWorker = `
 set -eu
@@ -49,8 +51,16 @@ write_state succeeded
 `
 
 func installSupported() bool {
-	info, err := os.Stat(opkgPath)
-	return os.Geteuid() == 0 && err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
+	if os.Geteuid() != 0 {
+		return false
+	}
+	for _, path := range []string{opkgPath, installShell} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func openUpdateLock() (*os.File, error) {
@@ -109,21 +119,36 @@ func startInstall(version string) error {
 	}
 	defer logFile.Close()
 	statePath := filepath.Join(constant.AppStateDir, "update.json")
-	initial, _ := json.Marshal(installStatus{State: "running", Target: version, Phase: "refresh"})
-	if err := os.WriteFile(statePath+".tmp", initial, 0600); err != nil {
+	if err := writeInstallState(statePath, installStatus{State: "running", Target: version, Phase: "refresh"}); err != nil {
 		return err
 	}
-	if err := os.Rename(statePath+".tmp", statePath); err != nil {
-		return err
-	}
-	cmd := exec.Command("/bin/sh", "-c", installWorker, "magitrickle-update", version, statePath)
+	cmd := installCommand(version, statePath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.ExtraFiles = []*os.File{lock}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Dir = "/"
 	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(logFile, "Could not start %s: %v\n", cmd.Path, err)
+		if stateErr := writeInstallState(statePath, installStatus{State: "failed", Target: version, Phase: "start"}); stateErr != nil {
+			fmt.Fprintf(logFile, "Could not save failure status: %v\n", stateErr)
+		}
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func installCommand(version, statePath string) *exec.Cmd {
+	return exec.Command(installShell, "-c", installWorker, "magitrickle-update", version, statePath)
+}
+
+func writeInstallState(path string, status installStatus) error {
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", raw, 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
