@@ -93,7 +93,7 @@ test.describe("Subscriptions", () => {
   test("empty subscriptions show one full-width placeholder without an empty list", async ({ page }) => {
     await setupSubscriptions(page, []);
 
-    const placeholder = page.locator(".subscriptions-page .placeholder .card");
+    const placeholder = page.locator('.subscriptions-page [data-variant="empty"][role="status"]');
     await expect(placeholder).toHaveAttribute("data-full-width", "true");
     await expect(placeholder).toContainText("No subscriptions yet");
     await expect(page.locator(".subscription-list")).toBeHidden();
